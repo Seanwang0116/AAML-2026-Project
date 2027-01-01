@@ -40,7 +40,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
 | 27 | 2026-12-11 | exp/ewrowsum → main | EWISE row sums (flags 64/128): the int8 outputs of each row are summed into an int32 written to `X_OFF + 4r`, optionally without writing Y. LayerNorm gets `Σ_c SQD(x, m)` directly: sq is no longer written and read back by ROWSUM. hw_sim now runs every generated case (it stopped at 24 of 37). | 64,329,859 (643 ms) | 100 MHz | +0.188 ns clean clone (`out_v18_100.bit`) | Kept: 5/5 PASS, −3.5% (main 666 ms). hw_sim 44/44 both stall modes; host sim identical on 100 random inputs. Merged to main together with rounds 28/29. |
 | 28 | 2026-12-11 | exp/dcinit | D-cache valid / dirty cleared by a 512-cycle walk after reset: a second `make run` without `make prog` crashed (main too), because stale dirty lines survived the UART reset and the boot ROM's `fence.i` wrote them over the new image. | 64,329,859 (643 ms) | 100 MHz | +0.031 ns clean clone (`out_v19_100.bit`) | Kept: repeated runs A, A, B (other data), A all 5/5 PASS on one programming (main crashes on the second run). Unit test of the walk (iverilog). |
 | 29 | 2026-12-11 | exp/safe95 → main | Clock 95 MHz (`platform_config.h`) for timing margin, user's decision: the basic score comes first. | 64,105,941 (674 ms) | 95 MHz | +0.267 ns clean clone (`out_v20_95.bit`) | Kept (user's decision, although slower than 666 ms): 5/5 PASS; repeated runs A, A, B, A all 5/5 PASS on one programming; CPU stress test matched; spec check clean. Rounds 27–29 merged together. |
-| 30 | 2026-12-12 | exp/add-ln | Model rewrite pass 6: the residual ADD in front of each of the 17 LayerNorms is folded into `AAML_LAYER_NORM` (version 2, inputs a, b, γ, β, eps). The ADD runs on EWISE with `NPU_EW_ROW_SUMS`, so it writes x and its row sums in one pass and the separate x row-sum pass is gone (`npu_binary_int8_row_sums()`). `layer_norm.o` added to the linker hot list. Step timing now behind its own `STEP_PROFILE` flag. 96 → 79 ops. | 62,417,476 (657 ms) | 95 MHz | +0.267 ns (same bitstream, no RTL change) | 5/5 PASS, −2.5% (main 674 ms; 675 ms re-measured the same day). Host sim identical on 100 random inputs, CPU fallback identical too. Kept: merged to main (8ec3031). |
+| 30 | 2026-12-12 | exp/add-ln | Model rewrite pass 6: the residual ADD in front of each of the 17 LayerNorms is folded into `AAML_LAYER_NORM` (version 2, inputs a, b, γ, β, eps). The ADD runs on EWISE with `NPU_EW_ROW_SUMS`, so it writes x and its row sums in one pass and the separate x row-sum pass is gone (`npu_binary_int8_row_sums()`). `layer_norm.o` added to the linker hot list. Step timing now behind its own `STEP_PROFILE` flag. 96 → 79 ops. | 62,417,476 (657 ms) | 95 MHz | +0.267 ns (same bitstream, no RTL change) | 5/5 PASS, −2.5% (main 674 ms; 675 ms re-measured the same day). Host sim identical on 100 random inputs, CPU fallback identical too. Kept: merged to main (aa73b64). |
 | 31 | 2026-12-12 | exp/sw-overhead → main | Software overhead: model rewrite pass 7 folds the attention mask's `MUL(·, −10000)` (int8 output 127 for all 256 inputs) into a constant and removes the mask chain (CAST, SUB, QUANTIZE, RESHAPE, MUL); `AAML_UNIFORM_ATTN` computes its softmax row in Prepare when the mask is constant; GATHER in one EWISE launch (B row table); LayerNorm's seven EWISE launches set up in Prepare (`npu_binary_plan()` / `npu_binary_setup()`), shift instead of multiply in the dedup. 79 → 74 ops. | 60,348,210 (635 ms) | 95 MHz | +0.267 ns (same bitstream, no RTL change) | 5/5 PASS, −3.3% (main 657 ms). Host sim identical on 100 random inputs. |
 | 32 | 2026-12-12 | exp/sw-overhead → main | Model rewrite pass 8 removes the identity STRIDED_SLICE in front of the pooler FC (74 → 73 ops); `AAML_ATTN_PRE` builds its table in Prepare when the mask is constant (it was built in the first sample's Invoke); LayerNorm looks up r straight from the SQD row sum (MEAN tail composed with RSQRT in Prepare) inside the dedup loop. | 60,087,169 (632 ms) | 95 MHz | +0.267 ns (same bitstream, no RTL change) | 5/5 PASS, −0.4% vs round 31 (635 ms), −3.8% vs main (657 ms). Host sim identical on 100 random inputs. |
 | 33 | 2026-12-12 | exp/rowop-remap → main | ROWOP input remap (flag 5): a registered stage after the read data maps every row byte through a 256-byte table G (after E and S in the LUT read) before the row max and the buffer. `AAML_ATTN_PRE` version 2 (model rewrite pass 9) folds the SOFTMAX after it: one ROWOP softmax with the chain table as G, so the chain output is never stored. 73 → 71 ops. | 59,079,876 (621 ms) | 95 MHz | +0.153 ns fresh clone (WHS +0.008 ns) | 5/5 PASS, −1.7% vs round 32 (632 ms), −5.5% vs main (657 ms). hw_sim 49/49 (STALL 0 and 1), host sim identical on 100 random inputs, CPU fallback identical, RERUN_OK. |
@@ -67,20 +67,20 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
 | 52b | 2026-12-15 | exp/105mhz | round 52 + LayerNorm's `rg` and `chain_t` launches also deferred (between them the CPU only prepares the next launch). | 46,748,439 (467 ms) | 100 MHz | +0.159 ns (round 50 bitstream) | 5/5 PASS, −0.11% (round 52); RERUN_OK (4 × 467 ms); host sim 5/5, compare_models 100 IDENTICAL. Kept. |
 | 53 | 2026-12-15..17 | exp/105mhz | NPU line invalidations (coh) also while the CPU runs, not only during WAIT: `NPU.v` drops the `wait_pend` gate; `Backend_top.v` keeps `dcache_coh_req = coh_req_i & ~mem_busy` and adds `x_coh_dly` (that request one and two cycles ago: the only cycles `dcache_pro.v` can be in COH / COH_WR); `MEM.v` holds a dispatched access (`req_p` stays 1) while it is set. Software: the pending op's output range is recorded, ATTN_PRE syncs before reading the mask if it shares a line (`npu_sync_if_touches`); `npu_sync()` at the end of `InvokeSubgraph`. | 46,311,673 (463 ms) | 100 MHz | +0.048 ns, WHS +0.005 ns (fresh clone) | 5/5 PASS, −0.94% (round 52b 467 ms); RERUN_OK (4 × 463 ms), STRESS_MATCH, hw_sim 167/167 STALL 0 and 1, compare_models 100 IDENTICAL. Slack is small (main +0.119). Other ways to write the same function (fresh clone WNS): `coh_busy` decoded from `cs` −0.340 (5/5, 463 ms, measurement only); its own register computed from `ns` −1.214 (that register's path −0.293); the same plus MEM `req_held`: stopped; two 1-bit delay registers in Backend_top.v −0.512; a 2-bit shift register −0.060; the registers in MEM.v +0.047; renamed registers: synthesis failed (three builds at once); **renamed 2-bit `x_coh_dly` in Backend_top.v +0.048, kept**. |
 | 54 | 2026-12-17 | exp/105mhz (not committed) | FULLY_CONNECTED with M = 1: the CPU computes 64/1024 of the output channels (cut at a 32-byte line of y) while the NPU runs the rest (deferred launch; xo = x + x_off made before the launch, then the CPU reads only W, bias and xo). | board profile, 2 samples: 11.73 M cycles per sample (round 53 9.17 M) | 100 MHz | round 53 bitstream | Dropped. Bit-exact (host sim split vs no split: 100 random IDENTICAL, golden PASS), but the CPU part costs about 14 cycles per MAC (estimate 3.5): its D-cache misses wait behind the NPU's 256-beat W bursts. NPU op time −57 K per sample, total +2.56 M. Balance would need about 1.8% of the channels on the CPU, below the 32-channel (line) step. |
-| 55 | 2026-12-17 | exp/105mhz ad6184d | Toward 105 MHz (round 53 code at 105 MHz from a fresh clone: WNS −0.638 ns, 138 endpoints). ROWOP: RECIP of the next row overlaps OUT of this one (a mid FSM computes RECIP and shares lane 0's multiplier with OUT cycle by cycle; mx / scale / shift travel with each OUT entry). EWISE `mq_addr` as two adders then a mux; LN dedup reads `r_val` one cycle early (DD_RH); divider data registers without reset and one more output stage; D-cache write-back (WM) uses `lru_q`. | board profile, 2 samples: 9.109 M per sample (round 53 9.167 M); ATTN_PRE 110.9 K → 81.7 K per call | 100 / 105 MHz | 100: −0.051 ns (EX `rd_data2` → `ex_redirect_pc_q`); 105: −0.138 ns, 12 endpoints (fresh clone) | Not kept alone (negative slack at both clocks); measurement only, 2/2 PASS. The mux after the two `mq_addr` adders was folded back into the adder by synthesis (fixed in round 56). |
-| 56 | 2026-12-17 | exp/105mhz d9598ac | round 55 + CPU: EX redirect PC stored as target / pc+4 / taken, selected in the next cycle; the RAS return redirect is sent once on the return's first ID cycle (not through the stall cone); D-cache FSM one-hot; reset `max_fanout` 300 → 100. NPU: Q·Kᵀ (P_OUTER, W not transposed) reads X pass 0 before W, so W group g can start as soon as it arrives; GEMM packer outputs selected by the merge step; GEMM read bus registered at the input; EWISE segment queue stores base and element separately (added on issue). | (not measured on the board) | 100 / 105 MHz | 105: −0.001 ns, 1 endpoint (divider stage 10 → 11, quotient select driving the R pins of `neg_q`); 100: −0.041 ns, 1 endpoint (D-cache `idx_alt` → `idx_cpu_w0`: tag LUTRAM read → compare → `ns_idle_f`) (fresh clones) | Not kept alone. At 100 MHz most near paths were worse than at 105 MHz: Vivado works less on an easier target. |
-| 57 | 2026-12-17..18 | exp/105mhz c45f1de | round 56 + divider: each radix-4 step in two cycles (QSel picks the digit and registers it with the stage; QApply does the sub mux and the 3:2 compressor; 24 → 40 cycles per divide, Exec waits for DIV_done; host xsim of 40,036 random and edge DIV / DIVU / REM / REMU against the RISC-V definition: 0 errors, old and new). NPU command registered once inside the NPU before it writes `regs` or starts an engine (`NPU_done` of writes and launches still comes on the same cycle from funct3; status takes one more cycle). LDQ pointers / count 8 bits and registered empty / full flags (were 32-bit compares on the EX forwarding path). `PLATFORM_CLOCK_HZ` 105 MHz. | 46,052,782 (438 ms) | 105 MHz | +0.022 ns, WHS +0.010 ns (fresh clone) | 5/5 PASS, −5.4% (round 53 463 ms, main 499 ms); RERUN_OK (4 × 438 ms), STRESS_MATCH, hw_sim 167/167 STALL 0 and 1. Divide instructions are only in per-call code (`npu_ewise` 2, Softmax / Mean Eval), so +16 cycles per divide is negligible. Slack is small: the remaining near path is the D-cache load-hit check (`idx_fast_w0` → `idx_cpu_w1`, +0.022). |
+| 55 | 2026-12-17 | exp/105mhz 06ae580 | Toward 105 MHz (round 53 code at 105 MHz from a fresh clone: WNS −0.638 ns, 138 endpoints). ROWOP: RECIP of the next row overlaps OUT of this one (a mid FSM computes RECIP and shares lane 0's multiplier with OUT cycle by cycle; mx / scale / shift travel with each OUT entry). EWISE `mq_addr` as two adders then a mux; LN dedup reads `r_val` one cycle early (DD_RH); divider data registers without reset and one more output stage; D-cache write-back (WM) uses `lru_q`. | board profile, 2 samples: 9.109 M per sample (round 53 9.167 M); ATTN_PRE 110.9 K → 81.7 K per call | 100 / 105 MHz | 100: −0.051 ns (EX `rd_data2` → `ex_redirect_pc_q`); 105: −0.138 ns, 12 endpoints (fresh clone) | Not kept alone (negative slack at both clocks); measurement only, 2/2 PASS. The mux after the two `mq_addr` adders was folded back into the adder by synthesis (fixed in round 56). |
+| 56 | 2026-12-17 | exp/105mhz 2110b83 | round 55 + CPU: EX redirect PC stored as target / pc+4 / taken, selected in the next cycle; the RAS return redirect is sent once on the return's first ID cycle (not through the stall cone); D-cache FSM one-hot; reset `max_fanout` 300 → 100. NPU: Q·Kᵀ (P_OUTER, W not transposed) reads X pass 0 before W, so W group g can start as soon as it arrives; GEMM packer outputs selected by the merge step; GEMM read bus registered at the input; EWISE segment queue stores base and element separately (added on issue). | (not measured on the board) | 100 / 105 MHz | 105: −0.001 ns, 1 endpoint (divider stage 10 → 11, quotient select driving the R pins of `neg_q`); 100: −0.041 ns, 1 endpoint (D-cache `idx_alt` → `idx_cpu_w0`: tag LUTRAM read → compare → `ns_idle_f`) (fresh clones) | Not kept alone. At 100 MHz most near paths were worse than at 105 MHz: Vivado works less on an easier target. |
+| 57 | 2026-12-17..18 | exp/105mhz dbb1087 | round 56 + divider: each radix-4 step in two cycles (QSel picks the digit and registers it with the stage; QApply does the sub mux and the 3:2 compressor; 24 → 40 cycles per divide, Exec waits for DIV_done; host xsim of 40,036 random and edge DIV / DIVU / REM / REMU against the RISC-V definition: 0 errors, old and new). NPU command registered once inside the NPU before it writes `regs` or starts an engine (`NPU_done` of writes and launches still comes on the same cycle from funct3; status takes one more cycle). LDQ pointers / count 8 bits and registered empty / full flags (were 32-bit compares on the EX forwarding path). `PLATFORM_CLOCK_HZ` 105 MHz. | 46,052,782 (438 ms) | 105 MHz | +0.022 ns, WHS +0.010 ns (fresh clone) | 5/5 PASS, −5.4% (round 53 463 ms, main 499 ms); RERUN_OK (4 × 438 ms), STRESS_MATCH, hw_sim 167/167 STALL 0 and 1. Divide instructions are only in per-call code (`npu_ewise` 2, Softmax / Mean Eval), so +16 cycles per divide is negligible. Slack is small: the remaining near path is the D-cache load-hit check (`idx_fast_w0` → `idx_cpu_w1`, +0.022). |
 | 57b | 2026-12-18 | exp/105mhz (reset, patch kept outside the repo) | round 57 + the D-cache tag RAM index copied four times (each half of each way's tag LUTRAM gets its own `dont_touch` select registers and mux; the one mux drove ~180 RAM address pins). | — | 105 MHz | −0.051 ns, 2 endpoints (fresh clone) | Dropped: the four extra select registers load `ns_idle_f`; worst path became EX_MEM `mem_addr` → `tidx_cpu` / FSM. |
 | 58 | 2026-12-18 | exp/105mhz (measurement only, round 57 bitstream) | Tracer follow-up on the remaining NPU excess (round 57 profile, sample 2: TOTAL 9.114 M, npu_op 8.969 M, so the NPU is idle for only 145 K). ATTN_PRE (ROWOP, M = 1000, N = 125): launch not deferred (`-DEXP_ATTN_NODEFER`, not committed). | ATTN_PRE 83.5 K per call (deferred 83.8 K) | 105 MHz | (round 57 bitstream) | No change, so the CPU running next to it is not the cause. hw_sim: 71.7 K (STALL 0) / 73.3 K (STALL 1), i.e. 71.7 cycles a row against OUT's 63 (RECIP shares lane 0's multiplier with OUT); the board's +12 cycles a row is not in the stall model (likely DDR page / turnaround cost of the 125-byte unaligned row reads mixed with the writes; LN's 512-byte rows match the sim). Not pursued: a second multiplier needs a DSP (240 / 240 used) and multi-row reads need a new row splitter. |
 | 59 | 2026-12-18 | exp/105mhz (measurement only, round 57 bitstream) | Where the NPU waits for the CPU: LayerNorm between the synchronous fused launch (flags 8448) and the rg launch (`-DEXP_LN_GAP` timers, patch not committed). | per LN call: 1.4 K from the fused launch's return to the rg launch, 1.8 K in the rg launch before START (`npu_ewise` itself: prepare 612, registers + GO 95, post 69; the rest in `Launch` / struct copy / `npu_is_model_const`) | 105 MHz | (round 57 bitstream) | About 55 K a sample (0.6%) of NPU idle time, most of the 145 K. Much more than the instructions need (cold I- / D-cache after the FC). Candidates: prepare the rg launch while the fused launch runs, only `rows` and START after it (~25 K, 0.3%). Other directions checked: UNIFORM_ATTN (12.3 K a call against 8 K: W transposed must be loaded whole before any tile; swapping operands needs a transposed X load, so a new GEMM mode or a transposed V), HEAD_BMM Q·Kᵀ (requant bound 8.0 K of 10.2 K in sim; DSPs full), LN LUT preload during the preceding FC (only the fused launch's 1600-word LUT can be hidden: ~27 K, 0.3%; the reader's `rq_ready` is shared by all engines and needs an arbiter for concurrent GEMM / EWISE requests). |
 | 60 | 2026-12-18 | exp/105mhz (software only, round 57 bitstream) | LayerNorm (NPU dedup, chained tail): the fused launch (flags 8448) is deferred and the rg launch after it is built meanwhile (the same NpuEwise `Launch()` builds; after `npu_sync()` only its row count k1 is filled in). Until the sync the CPU touches only the stack and OpData. | 45,941,587 (437 ms) | 105 MHz | +0.022 ns (round 57 bitstream) | 5/5 PASS, −0.24% (round 57 46,049,946, 438 ms), about −22 K a sample as estimated in round 59; compare_models 100 IDENTICAL (host sim 5/5). Kept. |
 | 61 | 2026-12-18 | exp/105mhz (RTL + software, not kept) | EWISE LUT preload: new NPU op OP_EWPRE (funct3 1, funct7 4) loads the LayerNorm fused-launch LUT (1600 words) while the preceding FC runs; the fused launch carries KEEP_LUT and waits only if the preload is unfinished. GEMM / ROWOP rq_ready gated by ~e_rq_valid. Host model and 5 hw_sim cases added. | 45,941,413 (437 ms) | 105 MHz | −0.065 ns (fresh clone; D-cache idx_fast_w0 → idx_cpu_w0, and a GEMM SRL route −0.014) | 5/5 PASS on the board (measurement only, negative-slack bitstream), compare_models 100 IDENTICAL. Net −174 cycles vs round 60: the LN fused launch dropped 24 K (590,684 → 566,661) but the preload takes read bandwidth from read-bound FCs (M=1 512×512 +8 K, M=125 flags 1 +3.2 K, 2048×512 +1.6 K). No gain and negative slack: dropped, branch reset to round 60. Patch kept outside the repo. hw_sim not finished (stopped when dropped). |
-| 62 | 2026-12-18 | exp/105mhz (final check, round 60 code) | Final check before handing over: course rules and TA answers against the branch; fresh clone of c26c790 built with `tools/hw_build_only.sh`, board run from that clone (`run_eval.sh`). README, HANDOFF and NPU_DESIGN updated for the branch. | 45,940,678 (437 ms) | 105 MHz | +0.022 ns, WHS +0.010 ns (fresh clone; same as round 57, bitstream differs only in the header timestamp) | 5/5 PASS; compare_models 100 IDENTICAL; 56.7 K LUT, 131.5 BRAM, 240 DSP. No forbidden file changed (`build_SoC.tcl`, `.xdc`, `tflite-micro/`, AXI, memory map, `mcycle`); `tflm_runner.cc` changes only behind `#ifdef`; clock a multiple of 5 MHz. |
-| 63 | 2026-12-19 | exp/regw-stub (on exp/105mhz) | Lab menu test `a` (course `platform_test.cc`, "NPU Scalar Compute") failed on main and this branch: it sends funct3 0, funct7 5, rs1 100, rs2 200 and expects the course stub's `rs1 + rs2 + funct7` = 305; our REGW returned 0. `NPU.v`: REGW now answers in the registered-command cycle (like STATUS, +1 cycle per REGW) with `c_rs1 + c_rs2 + c_f7`, so the adder is fed by NPU registers, not the CPU-to-NPU route; START still answers at once. The driver ignores the value. C model returns the same; hw_sim checks every REGW's return value. | 45,946,169 (437 ms) | 105 MHz | +0.075 ns, WHS +0.005 ns (fresh clone; worst path D-cache `idx_fast_w0` → FSM) | 5/5 PASS (+5.5 K cycles for 5 samples, 0.01%: one cycle per REGW, about 1.1 K a sample); lab menu `a`: ALL PASS (32 checks); RERUN_OK (4 × 437 ms); compare_models 100 IDENTICAL; hw_sim 167/167 STALL 0 and 1 (every REGW return checked). Kept. Merged into main (fast-forward) on 2026-12-19 at the user's request, at 105 MHz; the 95 MHz round 49 version is main commit 1b1f2c4. |
-| 64 | 2026-12-22 | exp/ln-ram-fix 53c76d8 | Do less work instead of the same work faster. Sparse FFN 2 (`npu_sparse.v`; neurons reordered, model pass 11), streaming LayerNorm engine `npu_ln.v` in place of EWISE, `AAML_SELF_ATTN` with uniform heads skipped dynamically and the V column sum from the GEMM drain (`Y_SUM`, `ACC_BIAS`; passes 12-13), reference rows (`REF`, pass 14), 128-byte write bursts, radix-2 divider (−4 K LUT). | 29,977,635 (285 ms) | 105 MHz | +0.063 ns, WHS +0.008 ns (fresh clone) | 5/5 PASS, −34.8% (round 63). STRESS_MATCH; Verilator 241/241 with 4 bus settings. First board run (ref1) gave wrong outputs, see Notes "RAM inference". |
+| 62 | 2026-12-18 | exp/105mhz (final check, round 60 code) | Final check before handing over: course rules and TA answers against the branch; fresh clone of 43ed62f built with `tools/hw_build_only.sh`, board run from that clone (`run_eval.sh`). README, HANDOFF and NPU_DESIGN updated for the branch. | 45,940,678 (437 ms) | 105 MHz | +0.022 ns, WHS +0.010 ns (fresh clone; same as round 57, bitstream differs only in the header timestamp) | 5/5 PASS; compare_models 100 IDENTICAL; 56.7 K LUT, 131.5 BRAM, 240 DSP. No forbidden file changed (`build_SoC.tcl`, `.xdc`, `tflite-micro/`, AXI, memory map, `mcycle`); `tflm_runner.cc` changes only behind `#ifdef`; clock a multiple of 5 MHz. |
+| 63 | 2026-12-19 | exp/regw-stub (on exp/105mhz) | Lab menu test `a` (course `platform_test.cc`, "NPU Scalar Compute") failed on main and this branch: it sends funct3 0, funct7 5, rs1 100, rs2 200 and expects the course stub's `rs1 + rs2 + funct7` = 305; our REGW returned 0. `NPU.v`: REGW now answers in the registered-command cycle (like STATUS, +1 cycle per REGW) with `c_rs1 + c_rs2 + c_f7`, so the adder is fed by NPU registers, not the CPU-to-NPU route; START still answers at once. The driver ignores the value. C model returns the same; hw_sim checks every REGW's return value. | 45,946,169 (437 ms) | 105 MHz | +0.075 ns, WHS +0.005 ns (fresh clone; worst path D-cache `idx_fast_w0` → FSM) | 5/5 PASS (+5.5 K cycles for 5 samples, 0.01%: one cycle per REGW, about 1.1 K a sample); lab menu `a`: ALL PASS (32 checks); RERUN_OK (4 × 437 ms); compare_models 100 IDENTICAL; hw_sim 167/167 STALL 0 and 1 (every REGW return checked). Kept. Merged into main (fast-forward) on 2026-12-19 at the user's request, at 105 MHz; the 95 MHz round 49 version is main commit 833ce91. |
+| 64 | 2026-12-22 | exp/ln-ram-fix b6e50f8 | Do less work instead of the same work faster. Sparse FFN 2 (`npu_sparse.v`; neurons reordered, model pass 11), streaming LayerNorm engine `npu_ln.v` in place of EWISE, `AAML_SELF_ATTN` with uniform heads skipped dynamically and the V column sum from the GEMM drain (`Y_SUM`, `ACC_BIAS`; passes 12-13), reference rows (`REF`, pass 14), 128-byte write bursts, radix-2 divider (−4 K LUT). | 29,977,635 (285 ms) | 105 MHz | +0.063 ns, WHS +0.008 ns (fresh clone) | 5/5 PASS, −34.8% (round 63). STRESS_MATCH; Verilator 241/241 with 4 bus settings. First board run (ref1) gave wrong outputs, see Notes "RAM inference". |
 | 64b | 2026-12-22 | exp/110mhz, exp/110mhz2 | Round 64 at 110 MHz, first as is (c110), then with the D-cache next-state logic as one-hot equations, split tag compare, late load sign bit and a shorter AXI read address path (m110). | — | 110 MHz | c110: −0.476 ns, 15 endpoints (D-cache FSM, load path, `u_rd`). m110: not finished, killed for lack of memory in routing (estimate −0.83 ns then) | Not kept at 110 MHz. The timing edits stay (D-cache lock step 100 M cycles identical, Verilator same cycles). |
 | 65 | 2026-12-22 | exp/dram-banks (software + model, round 64 bitstream) | Place the arena and alternate LN outputs in other DRAM banks than the weights (MIG map BANK_ROW_COLUMN, 32 MB per bank), to avoid row reopening. | 29,971,514 (285 ms) | 105 MHz | (round 64 bitstream) | 5/5 PASS, no gain (−0.02%). Dropped: the bank conflict was not the cause. |
-| 66 | 2026-12-22 | exp/r65 08a6742 | `NO_Y`: a GEMM output whose only reader is the next node, inside the NPU, is not written to memory (23 launches per sample). Write bursts up to 512 bytes, write FIFO 8 -> 32 lines. Includes the timing edits of 64b. Reason: round 64 profile (sample 1, TOTAL 5.70 M: FC 3.54 M, LN 0.95 M) against the RTL simulation: FFN 1 with REF took 367 K on the board vs 266 K, one LN 29.3 K vs 19.9 K, both with writes between reads. | 28,621,398 (272 ms) | 105 MHz | +0.136 ns, WHS +0.005 ns (fresh clone) | 5/5 PASS, −4.5% (round 64), −37.7% (round 63). Same sample after: TOTAL 5.25 M, FC 3.37 M, LN 0.78 M. compare_models 100 IDENTICAL; RERUN_OK (4 x 272 ms); STRESS_MATCH (15 values); lab menu `a` ALL PASS (32 checks); Verilator 271/271 with 4 bus settings. xsim: 271/271 with STALL 0 and with STALL 1, 0 mismatches (finished 2026-12-23, in chunks with `run_parallel.sh`, after the merge into local main). Three kinds of false failure came from the chunks, none from the RTL, and all pass when the chunk is right: a case with X_KEEP started without the case that filled the X bank (now checked), and cases 121 and 93 (packed, odd N) read a W channel nobody needs from W bank words no case had written, X in xsim, which the shared DSP spreads to the last real channel. Case 11 in front fixes 121; 93 has K = 1006 and needs case 12 (K = 2048), which the script now picks itself. |
+| 66 | 2026-12-22 | exp/r65 9ccde86 | `NO_Y`: a GEMM output whose only reader is the next node, inside the NPU, is not written to memory (23 launches per sample). Write bursts up to 512 bytes, write FIFO 8 -> 32 lines. Includes the timing edits of 64b. Reason: round 64 profile (sample 1, TOTAL 5.70 M: FC 3.54 M, LN 0.95 M) against the RTL simulation: FFN 1 with REF took 367 K on the board vs 266 K, one LN 29.3 K vs 19.9 K, both with writes between reads. | 28,621,398 (272 ms) | 105 MHz | +0.136 ns, WHS +0.005 ns (fresh clone) | 5/5 PASS, −4.5% (round 64), −37.7% (round 63). Same sample after: TOTAL 5.25 M, FC 3.37 M, LN 0.78 M. compare_models 100 IDENTICAL; RERUN_OK (4 x 272 ms); STRESS_MATCH (15 values); lab menu `a` ALL PASS (32 checks); Verilator 271/271 with 4 bus settings. xsim: 271/271 with STALL 0 and with STALL 1, 0 mismatches (finished 2026-12-23, in chunks with `run_parallel.sh`, after the merge into local main). Three kinds of false failure came from the chunks, none from the RTL, and all pass when the chunk is right: a case with X_KEEP started without the case that filled the X bank (now checked), and cases 121 and 93 (packed, odd N) read a W channel nobody needs from W bank words no case had written, X in xsim, which the shared DSP spreads to the last real channel. Case 11 in front fixes 121; 93 has K = 1006 and needs case 12 (K = 2048), which the script now picks itself. |
 | 67 | 2026-12-23 | exp/110c 482cf75 (not kept) | Round 66 at 110 MHz: one more register for the writes of the LN parameter tables, `dfifo` in four parts with their own write pointers, softmax S table in two block RAMs instead of four LUTRAM copies. Expected about 260 ms at equal cycles. | — | 110 MHz | **−0.111 ns**, TNS −0.334, 4 endpoints; WHS +0.009 ns (fresh clone) | Failed timing, not run on the board; `main` stays at 105 MHz. All NPU paths meet 110 MHz now; the 4 endpoints are in the CPU: fetch `pc_reg` → `pc_reg` (−0.111), D-cache data RAM → WB `r_result` (−0.101), MMU `mmu_dcache_addr_o` → D-cache `cs` (−0.093) and `idx_cpu_w0` (−0.028). LUT 50.4 K (79%), BRAM 134/135, DSP 240/240. Verilator 271/271. |
 
 ## Notes
@@ -191,9 +191,9 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     0 too: under WSL three attempts in a row got no SYNC on run 0 (the SYNC
     printed after programming is gone when the port opens).
 
-- Round 50 (100 MHz, exp/105mhz, on main 1b1f2c4; by the second
+- Round 50 (100 MHz, exp/105mhz, on main 833ce91; by the second
   development line, kept on its branch).
-  - **Profile first** (main 1b1f2c4 at 95 MHz, fresh-clone bitstream, WNS
+  - **Profile first** (main 833ce91 at 95 MHz, fresh-clone bitstream, WNS
     +0.119 ns, board 5/5, 47,491,248 cycles, 499 ms; `final_prof_main.log`,
     sample 1, 9.42 M): FC 74.6%, LayerNorm 16.5%, HEAD_BMM 3.8%, ATTN_PRE
     2.4%, UNIFORM_ATTN 1.8%; NPU busy 96% of the sample, D-cache maintenance
@@ -831,7 +831,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     (38–120 cycles per row for table lookups: likely D-cache misses, not
     yet measured); the NPU driver costs 1.5–3.5 K per launch.
 - Round 30 (residual ADD folded into LayerNorm, exp/add-ln).
-  - **Why this target.** The main profile above (404fae2, sample 1): FC
+  - **Why this target.** The main profile above (b636716, sample 1): FC
     7.82 M (62%) is bound by weight bandwidth and the DSPs are all used;
     LayerNorm 2.83 M plus its residual ADD 0.67 M is the next block. The
     LayerNorm step timing showed the first step (x row sums, 23.5 K per
@@ -884,7 +884,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     before uniform attention. The TA question on the "last layer query row 0"
     needs nothing more, because the last layer is a uniform layer.
 - Round 31 (software overhead, exp/sw-overhead, merged to main).
-  - **Why this target.** Profile of main 2be6f85 (sample 1, OP_PROFILE):
+  - **Why this target.** Profile of main 0cee9f0 (sample 1, OP_PROFILE):
     TOTAL 12.36 M; FC 7.80 M (NPU 7.67 M, compute- and weight-bound),
     LayerNorm 3.18 M (NPU 2.33 M, cache 0.16 M, CPU ≈ 0.69 M), HEAD_BMM
     0.45 M, SOFTMAX 0.30 M, UNIFORM_ATTN 0.21 M (softmax row on the CPU
@@ -988,7 +988,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     100`: IDENTICAL (98 distinct outputs), golden 5/5. Host sim with
     `-DNPU_DISABLE_ROWOP` and the new model: identical to the stock model on
     the same 100 inputs.
-  - **Build (fresh clone of 4c9b3a8, unmodified `build_SoC.tcl`).** WNS
+  - **Build (fresh clone of 9259463, unmodified `build_SoC.tcl`).** WNS
     +0.153 ns, WHS +0.008 ns, 0 failing endpoints, 95 MHz (10.526 ns); LUT
     51,157 (80.7%), BRAM 108.5, DSP 240 (unchanged). Bitstream kept locally
     as `test-plan-before-code/bits/remap95.bit`. ROWOP 3,265 LUTs (1,254 as
@@ -1007,7 +1007,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     issued for such an input, its rows-loaded check becomes "row 0 loaded",
     and the compute stage reads buffer slot 0 for every row.
   - **Checks.** hw_sim: 6 new cases: 55/55 with STALL 1 and 0.
-  - **Build (fresh clone of dcd805c).** WNS +0.155 ns, WHS +0.007 ns; LUT
+  - **Build (fresh clone of c119313).** WNS +0.155 ns, WHS +0.007 ns; LUT
     51,209 (80.8%), BRAM 108.5, DSP 240 (`test-plan-before-code/bits/once95.bit`).
   - **Board.** 5/5 PASS, 58,719,485 cycles (11,705,151 / 11,643,319 /
     11,719,976 / 11,786,025 / 11,865,014), **618 ms**: −72 K per sample.
@@ -1042,7 +1042,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     `-DNPU_DISABLE_LN_FUSE`: identical to the stock model on the same 100
     inputs. (The steps table is checked against TFLM's MEAN for every
     possible row sum in host-sim builds of `fast_mean_tail_build`.)
-  - **Build (fresh clone of f0c6df5).** WNS +0.245 ns, WHS +0.017 ns; LUT
+  - **Build (fresh clone of c07d4e2).** WNS +0.245 ns, WHS +0.017 ns; LUT
     51,932 (81.9%), BRAM 109.5, DSP 240 (`test-plan-before-code/bits/fuse95.bit`).
     A first build was killed in synthesis (out of memory while a host-sim
     `make -j16` ran): do not run both at once on this machine.
@@ -1065,7 +1065,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     accumulators.
   - **Checks.** hw_sim 64/64 with STALL 0 and 1. xsim (no stalls), 125×512:
     46.8 K → 35.1 K cycles (ADD with row sums: 33.0 K).
-  - **Build (fresh clone of 29ff306).** WNS +0.093 ns, WHS +0.010 ns; LUT
+  - **Build (fresh clone of aaab74c).** WNS +0.093 ns, WHS +0.010 ns; LUT
     51,799 (81.7%), BRAM 109.5 (`test-plan-before-code/bits/fuse2_95.bit`).
     The worst paths are the D-cache `idx_cpu_w1` → `dcache_data_vld_o` and
     the NPU read data fanout (`u_rd/out_data` → EWISE `lw_d`, GEMM
@@ -1126,7 +1126,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
       and 1.
     - `compare_models.sh 100`: IDENTICAL, golden 5/5. The chain path was
       checked to run (temporary counter, removed).
-  - **Build (fresh clone of ffd42db).** WNS −0.008 ns (1 endpoint), WHS
+  - **Build (fresh clone of 7507148).** WNS −0.008 ns (1 endpoint), WHS
     +0.009 ns; LUT 52,389 (82.6%), BRAM 111.5
     (`test-plan-before-code/bits/chain95.bit`). Failing path: CPU D-cache
     `idx_alt_reg` → `dcache_data_vld_o_reg` (13 levels, 71% route). This is
@@ -1144,7 +1144,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     The TA answer of 12/03 allows CPU microarchitecture
     changes, including pipeline and cache. Neither change touches mcycle,
     AXI, the memory map, `.xdc` or `build_SoC.tcl`. Added to README.
-  - **Step 1 (`64a289c`).**
+  - **Step 1 (`d7b4c58`).**
     - `dcache_data_vld_o` is now fed from `data_vld_f`. Its early terms are
       `dv_x` (IDLE, flush/writeback, no walk), `dv_z` (IDLE, read/write
       request) and `dv_y` (the rest). Only `match0/1` and `dty_0/1` come
@@ -1161,7 +1161,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
   - **Board.** golden 5/5, 54,184,551 cycles, **570 ms**. `cpu_stress`
     STRESS_MATCH. `rerun_test.sh` RERUN_OK (4 runs, all 5/5, 570 ms).
     hw_sim 79/79 with STALL 0 and 1.
-- Profile of main ddd3589 (570 ms, 2026-12-12, `chaint95.bit`, `OP_PROFILE`,
+- Profile of main 350fb7e (570 ms, 2026-12-12, `chaint95.bit`, `OP_PROFILE`,
   sample 1; log `logs/runs/final_prof_main_ddd3589.log`). Docs only, no
   design change. TOTAL 10.74 M; FULLY_CONNECTED 38 calls 7.79 M (73%, NPU
   7.67 M), AAML_LAYER_NORM 17 calls 1.96 M (18%, NPU 1.47 M, cache 0.11 M,
@@ -1171,7 +1171,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
   EWISE 170 calls, 0 fallbacks. The docs' 657 ms profile tables were
   replaced by this one.
 - Round 39 (LayerNorm middle steps chained, Q/K/V share X, exp/ln-qkv).
-  - **Why these targets.** Profile of main ddd3589 (entry above, sample 1,
+  - **Why these targets.** Profile of main 350fb7e (entry above, sample 1,
     10.74 M): FC 7.79 M, LayerNorm 1.96 M (CPU ≈ 0.38 M). LayerNorm steps
     (separate `STEP_PROFILE` run of main, 15 R = 125 calls, per call): fused
     ADD + SQD row sums 41.7 K, dedup 18.7 K (all CPU), rg 4.0 K, ms 12.0 K,
@@ -1225,7 +1225,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     `-DNPU_DISABLE_LN_CHAIN_T` too. `rerun_test.sh`: RERUN_OK (4 runs, all
     5/5, 557 ms; no CPU change, run because the X banks keep their contents
     across programs and only the driver's record is reset).
-  - **Build (fresh clone of 463d539; the later commits change no RTL).**
+  - **Build (fresh clone of 668240e; the later commits change no RTL).**
     WNS +0.151 ns, WHS +0.007 ns, LUT 54,492 (85.9%), BRAM 111.5, DSP 240
     (`test-plan-before-code/bits/r39_95.bit`). Main: +0.240 ns, 52,355 LUT.
   - **Board.** Chains and X_KEEP: 5/5 PASS, 53,207,519 cycles, 560 ms;
@@ -1249,7 +1249,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     nothing) and `xv_lo`, `xv_hi` both `<= sbyte(xrd, sel1) + xo_r`; DSPs
     0–3 and their XORs read `xv_lo`, DSPs 4–7 `xv_hi`. All three carry
     `(* keep = "true" *)`.
-  - **Result.** Fresh clone (`fc_xv`, commit 825284d): WNS +0.335 ns, WHS
+  - **Result.** Fresh clone (`fc_xv`, commit 6e92ee4): WNS +0.335 ns, WHS
     +0.007 ns. Worst path now CPU `LDQ/count` → EX forwarding select
     (+0.335); next GEMM `v3` → DSP `CEP` (+0.338); `xv_lo` → DSP B +0.376.
     GEMM 14.5 K LUT / 14.2 K FF (+450 FF = 25 rows × 9 bits × 2 copies, so
@@ -1267,7 +1267,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     noise; the user chose not to do it. Log:
     `logs/runs/final_ewdbg2_9d88.log`.
 - Round 41 (LayerNorm output into the GEMM X banks, exp/ln-xbank).
-  - **Why (profile of main fd7f430, sample 1).** 10,527,314 cycles, FC
+  - **Why (profile of main bfc72b6, sample 1).** 10,527,314 cycles, FC
     7,736,021 (73%), LN 1,805,167 (17%). A throwaway build that logged every
     GEMM (`logs/runs/final_gdbg_fd7f.log`): 82 GEMMs take 8,183,718 NPU
     cycles against 5,906,152 at the DSPs' peak (400 MAC/cycle packed, 200
@@ -1294,7 +1294,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     `NPU_MODEL_STATS`: 410 GEMMs, 125 X_KEEP (was 50), 75 X bank launches;
     with `-DNPU_DISABLE_LN_XBANK` 50 X_KEEP, 0 X bank. `compare_models.sh
     100` IDENTICAL, also with the flag off. Fresh clone (`fc_xb`, commit
-    b024368): WNS +0.188 ns, WHS +0.007 ns; worst path GEMM `NG` →
+    8571cb1): WNS +0.188 ns, WHS +0.007 ns; worst path GEMM `NG` →
     `d_gaddr` CE (drain, 10 logic levels). GEMM 16.2 K LUT (round 40: 14.5
     K; synthesis moved as a whole again, as in round 39), whole design
     54,399 LUT (85.8%). Board (`bits/xb95.bit`): 5/5 PASS, 51,837,369
@@ -1399,7 +1399,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     545 ms; RERUN_OK (4 runs, 545 ms).
 - Round 45 (FFN 1 → FFN 2 on chip, exp/ffn-xbank, on top of round 44;
   option B' of the findings below).
-  - **Profile first (main 6d13fb4, `bits/r44_95.bit`).** OP_PROFILE sample
+  - **Profile first (main 6fad456, `bits/r44_95.bit`).** OP_PROFILE sample
     1 (`logs/runs/final_prof_main_6d13.log`): 10.29 M; FULLY_CONNECTED 38
     calls 7.49 M (72.7%, NPU 7.36 M), LayerNorm 1.82 M. GEMM trace
     (`logs/h8_gemm_trace.diff` on a throwaway copy,
@@ -1454,8 +1454,8 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     ms, −4.4%); RERUN_OK (4 runs, 521 ms). GEMM trace
     (`logs/runs/final_gdbg_r45.log`): FFN 2 336,951 cycles (−64 K each),
     FFN 1 and Q / K / V unchanged.
-- Round 46 (LayerNorm CPU part, exp/ln-rest, software only, on c2c998f).
-  - **Profile first (main c2c998f, `bits/r45_95.bit`).** OP_PROFILE
+- Round 46 (LayerNorm CPU part, exp/ln-rest, software only, on 70a2123).
+  - **Profile first (main 70a2123, `bits/r45_95.bit`).** OP_PROFILE
     sample 1 (`logs/runs/final_prof_main_083b.log`, same software): 9.84 M,
     LayerNorm 17 calls 1.81 M (NPU 1.37 M, cache 0.11 M, CPU about 0.33 M).
     STEP_PROFILE (`logs/runs/final_steps_main_c2c9.log`, 15 R = 125 calls):
@@ -1493,7 +1493,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
   - **Why.** Round 46 showed the CPU dedup is instruction-bound (10.8 K
     per R = 125 call with warm data, 14.7 K in all, 15 calls per sample,
     plus the row table write-back in the cache column): only hardware can
-    remove it. Profile of main c2c998f as in round 46.
+    remove it. Profile of main 70a2123 as in round 46.
   - **Hardware (`npu_ewise.v`, flag 13, only with flag 8, M ≤ 256).** The
     LUT load grows to 1600 words: U at words 1280–1535 (int32, sorted),
     Vr at 1536–1599 (bytes). Each SQD row's {m, s} goes into a 4-entry
@@ -1546,7 +1546,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
   - **Risk.** WNS halves (+0.275 → +0.136 ns). Builds of the same commit
     reproduce it, but any later RTL change may move it by ±0.3 ns.
 - Findings 2026-12-14 (measurement only, not implemented): where
-  `AAML_UNIFORM_ATTN` spends its time. Board probe on main dbce27f's code
+  `AAML_UNIFORM_ATTN` spends its time. Board probe on main 19cc623's code
   (throwaway copy `probe_ua`, `logs/runs/final_uaprobe.log`; built with
   `NPU_DISABLE_GEMM_POUTER` so the variants take the normal path; the op
   itself never uses P_OUTER).
@@ -1576,7 +1576,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
   implemented): is the last chain launch (`x·rg` + `xs + t`, with
   `X_BANK`) bound by reading x? The idea was to keep x on chip (in the X
   bank) so this launch does not read it from DDR. Board probe on main
-  f21b07f's code (throwaway copy `probe_ua`, `-DLN_PROBE`,
+  6e6c00d's code (throwaway copy `probe_ua`, `-DLN_PROBE`,
   `logs/runs/final_lnprobe.log` and `final_lnprobe2.log`, 1 sample, both
   runs PASS). In each of the 15 R = 125 calls, the real launch ran first,
   then the variants wrote into scratch `c`, and the real launch ran again
@@ -1611,8 +1611,8 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     measured). It needs four more requant lanes, about 16 DSPs; DSPs are
     240/240, and LUT multipliers would take LUT from 90% to over 95%.
     This is an architectural trade-off for the user to decide.
-- Round 49 (HEAD_BMM write-back and load overlap, exp/hbmm-pouter, on main 9c81672).
-  - **Profile first.** main 9c81672 runs the round 48 code (later commits
+- Round 49 (HEAD_BMM write-back and load overlap, exp/hbmm-pouter, on main e48f875).
+  - **Profile first.** main e48f875 runs the round 48 code (later commits
     only touched docs), so the round 48 board profile is main's
     (`logs/runs/final_prof_r48.log`, sample 1, 9.53 M): HEAD_BMM 445,092
     (NPU 430,186). Split (round 48 notes, `logs/runs/final_hbprobe.log`):
@@ -1659,8 +1659,8 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     ms, −1.0%); RERUN_OK (4 runs, 499 ms). OP_PROFILE sample 1
     (`logs/runs/final_prof_r49.log`): 9.43 M; HEAD_BMM 357,624 (NPU
     341,413), every other op as before.
-- Round 48 (ROWOP: two rows overlapped, exp/rowop-overlap, on main d66e45d).
-  - **Profile first (main d66e45d, `bits/r47_95.bit`).** OP_PROFILE sample 1
+- Round 48 (ROWOP: two rows overlapped, exp/rowop-overlap, on main 465ec0e).
+  - **Profile first (main 465ec0e, `bits/r47_95.bit`).** OP_PROFILE sample 1
     (`logs/runs/final_prof_main_a3f0.log`): 9.59 M; HEAD_BMM 0.45 M, ATTN_PRE
     0.30 M (NPU 0.29 M). Split (hw_sim probe on a throwaway copy,
     `probe_attn`, and a board probe, `logs/runs/final_hbprobe.log`):
@@ -1711,7 +1711,7 @@ course submission notes, now [`COURSE_README.md`](COURSE_README.md).
     221,872), every other op as before.
 - Findings 2026-12-13 (implemented in round 45, option B'): FFN 1 → FFN 2
   on chip.
-  - **Gain (estimate, from the GEMM trace of fd7f430,
+  - **Gain (estimate, from the GEMM trace of bfc72b6,
     `logs/runs/final_gdbg_fd7f.log`).** No op sits between the two FFN FCs:
     FFN 1's output is FFN 2's input. Per inference, 7 FFNs have M = 125.
     FFN 2 (125×2048×512) takes 401 K NPU cycles against 328 K at the DSPs'
