@@ -1,7 +1,7 @@
-# BERT-Medium NPU — design and handoff notes
+# BERT-Medium NPU — design notes
 
 How the accelerator works, how to build and test it, and where the remaining
-time goes. New to the project? Start with [`HANDOFF.md`](HANDOFF.md). Cycle counts are for one inference (`public_test_0`) on the Arty
+time goes. For a short overview, start with the [`README`](../README.md). Cycle counts are for one inference (`public_test_0`) on the Arty
 A7-100T (65 MHz at first; the clock changes are rows of the table, now 105 MHz). All results are
 bit-exact with the golden outputs.
 
@@ -67,8 +67,8 @@ CPU timing fixes of rounds 50–57.
 The time now depends on the input (skipped columns and heads), so samples
 differ by up to 16%.
 
-Per-round history, including failed attempts, is in [`NOTES.md`](../NOTES.md).
-The rules for which files may change are in [`CLAUDE.md`](../CLAUDE.md).
+Per-round history, including failed attempts, is in [`NOTES.md`](NOTES.md).
+Every CPU change is listed per file in [`COURSE_README.md`](COURSE_README.md).
 
 The course's baseline log is 263.17 G cycles for 5 samples at 65 MHz
 (about 4,049 s), so this is about 14,900x faster in wall-clock time.
@@ -333,7 +333,7 @@ figures that name EWISE are from before round 64.
   57–62 had +0.022 ns, the same in two fresh-clone builds); 56.4 K LUT,
   131.5 BRAM tiles, 240 DSPs (NPU 27.9 K LUT). The worst path is the
   D-cache load-hit check (`idx_fast_w0` → the D-cache FSM). The changes that got it there are
-  listed in README ("for 105 MHz", "for 100 MHz, second set").
+  listed in `COURSE_README.md` ("for 105 MHz", "for 100 MHz, second set").
 * Round 49 ran at 95 MHz: WNS +0.119 ns (WHS +0.009 ns) with the
   course's unmodified `build_SoC.tcl` (which must not be changed), built
   from a fresh clone (twice, same result). Since round 49 (GEMM `P_OUTER`,
@@ -389,7 +389,7 @@ figures that name EWISE are from before round 64.
     `NW - 1` precomputed in ROWOP; EWISE LUT writes registered.
   - CPU: the instruction queue accepts on `~full` only; the D-cache fast-path
     test is registered; the RAS term is ORed into `redirect_valid_o` without
-    passing through `redirect_flush` again (README lists the details).
+    passing through `redirect_flush` again (`COURSE_README.md` lists the details).
 * Fixes that made 75 MHz fit (all keep the cycle-level behavior):
   - ROWOP: the row max is two pipeline stages (word max, then running max).
   - D-cache: the tag/valid/dirty/LRU RAM index is selected by registers made
@@ -399,7 +399,7 @@ figures that name EWISE are from before round 64.
     redirect) in their clock enable; a flush resets the pointers anyway.
   - After these, the worst path reported is inside the MIG memory
     controller (`u_tempmon`, +0.171 ns).
-* Fixes that made 80 MHz fit (README lists them per file):
+* Fixes that made 80 MHz fit (`COURSE_README.md` lists them per file):
   - Local reset trees in `CPU.v` and `NPU.v` (async assert, 2-cycle
     release, `max_fanout`).
   - SRT divider output registered (one more cycle per divide).
@@ -413,7 +413,7 @@ figures that name EWISE are from before round 64.
     computed while the instruction is in ID, from the MEM / WB contents of
     the next cycle, and registered with it; the I-cache output register no
     longer has the redirect in its clock enable. +0.337 ns.
-* Fixes that made 85 MHz fit (README lists them per file):
+* Fixes that made 85 MHz fit (`COURSE_README.md` lists them per file):
   - D-cache RAM index in IDLE: one LUT picking MEM's EX/MEM address
     register or the MMU address by a per-way register of MEM's next-cycle
     select (−0.212 → −0.188 ns).
@@ -425,7 +425,7 @@ figures that name EWISE are from before round 64.
     registered separately, so the late store enable (hit → write) reaches a
     flop's D input instead of its synchronous-set pin.
   - Branch / JAL / JALR target from a dedicated adder, not the ALU output.
-* Fixes that made 95 MHz fit (from −0.425 ns; README lists them per file):
+* Fixes that made 95 MHz fit (from −0.425 ns; `COURSE_README.md` lists them per file):
   - Multiplier in two stages (operands registered, +1 cycle per multiply).
   - `req_inst` (instruction-queue pop) without the redirect term; the
     queues flush on that edge anyway.
@@ -440,7 +440,7 @@ figures that name EWISE are from before round 64.
     `data_vld` and the `ns == IDLE` term for `idx_cpu_w0/w1` are written with
     the tag compare results entering last (same functions, checked by
     enumerating every state and input combination).
-* Fixes that made 100 MHz fit (from −0.753 ns over builds a–i; README lists
+* Fixes that made 100 MHz fit (from −0.753 ns over builds a–i; `COURSE_README.md` lists
   them per file). The wall was branch compare → mispredict → frontend
   (PC, instruction queues, I-cache FSM), ID's and EX's ~400 clear/enable
   loads, the RAS pointer and the BTB counters, about 0.9 ns too long:
@@ -695,6 +695,27 @@ stale known-clean records survive and a later NPU op can read stale DDR.
 
 ## 5. Build, test, run
 
+### Environment
+
+- Linux or WSL (Ubuntu), Vivado **2024.1**, and a RISC-V toolchain
+  (`riscv64-unknown-elf-gcc`, 10.1 was used) on `PATH`.
+- An Arty A7-100T on USB. Under WSL, attach it first from an administrator
+  PowerShell: `usbipd attach --wsl --busid <id>` (`usbipd list` shows the id).
+- Only one program may use the UART at a time (`make run`, `screen`,
+  `run_board.py`).
+
+| Symptom | Cause and fix |
+|---|---|
+| `vivado: command not found` | Source Vivado's `settings64.sh` |
+| `riscv64-unknown-elf-g++: not found` | The toolchain's `bin` directory is not on `PATH` |
+| `make run` waits, no menu or no `SYNC` | Board not attached to WSL, another program holds the UART, or WSL did not trigger the DTR reset: close it and run again |
+| No permission to open the UART | `sudo usermod -aG dialout $USER`, then log in again |
+| Another Vivado build disappears | `make prog` and `make run` start by killing every running Vivado process |
+| Compile errors after switching versions | Stale patched files: `make sw_clean`, then `make run` |
+| Wrong results or a crash | Check that the bitstream was built from the same source |
+
+### Arena, layout and test commands
+
 Arena size: stock TFLM needs ≥ 961,312 bytes for this model. The Makefile
 default (262,144) is too small. Development used 2 MB; the course's sample
 log uses 8,000,000; this version needs about 9.4 MB. Set it in `Platform/sw/project.mk`:
@@ -740,6 +761,11 @@ built during Invoke, and that number should be 0.
 | Bitstream | `make prog` (or the Vivado batch flow in `Platform/hw/build_SoC.tcl`) | ~13 min |
 | Board, unattended | `tools/board/run_board.py --bin Platform/build/sw/main.bin --bit Platform/build/out.bit --keys t --until "Total for"` | ~10 min (upload) |
 
+**End-to-end check.** Besides the original-against-rewritten model comparison
+(section 3), unmodified TFLM with the original model was compared with this
+whole software stack (the NPU as its C model) on 320 random and perturbed
+inputs: 0 differences.
+
 When you change the RTL, add a case to `tools/hw_sim/gen_tests.cc`. When you
 change an op's semantics, update the C model in
 `tools/host_sim/npu_model.cc` and `npu.h` too.
@@ -765,6 +791,45 @@ node, from `tools/board/npu_trace.py`) shows where the work is.
 
 The number of skipped columns and heads depends on the input: the 5 samples
 take 5.35–6.21 M cycles.
+
+### FULLY_CONNECTED by shape
+
+Same measurement, NPU cycles. The bound is the larger of the compute time
+(M·K·N / 400) and the time to read W at 4 B/cycle, without any skipping.
+
+| Shape (M×K×N) | Layer | Calls | Per call | Total | Bound |
+|---|---|---|---|---|---|
+| 125×512×2048 | FFN 1, no reference row | 5 | 332 K | 1.66 M | 328 K |
+| 125×512×2048 | FFN 1, reference row (equal columns skipped) | 2 | 266 K | 0.53 M | 328 K |
+| 125×2048×512 | FFN 2 (unused columns skipped) | 7 | 61 K average (34–112 K) | 0.43 M | 328 K |
+| 125×512×512 | Q / K / V | 12 | 69–85 K | 0.97 M | 82 K (lower with a reference row) |
+| 1×512×512 | attention output of the uniform layers, pooler | 7 | 67 K | 0.47 M | 66 K |
+| 1×512×2048 | FFN 1 of the last layer ([CLS] row) | 1 | 265 K | 0.26 M | 264 K |
+| 1×2048×512 | FFN 2 of the last layer ([CLS] row, unused columns skipped) | 1 | 13 K | 0.01 M | 263 K |
+
+Calls below the bound are the ones that skip columns.
+
+### Reading a profile
+
+`DEFS="-DOP_PROFILE -DMODEL_SAMPLE_LIMIT=2" UNTIL="npu_ln calls"
+tools/board/run_eval.sh <name>` prints one `[PROF]` line per op for the last
+sample:
+
+| Field | Meaning |
+|---|---|
+| `calls` | How often the op runs in one inference |
+| `cycles`, `permille` | Total cycles, and their share of the inference in 1/1000 |
+| `npu` | Cycles from START until the CPU knows the launch is done |
+| `cache` | Cache maintenance around START, **including the wait for the previous launch** |
+| `npu_wait` (total) | Cycles the CPU spends stopped in WAIT |
+| `npu_op` (total) | The NPU's own operation cycles |
+
+The CPU and the NPU overlap, so an op's NPU time can be charged to the next op
+and `npu` or `cache` can exceed `cycles`. `cycles − npu` is therefore not the
+CPU time. Compare `npu_op` with `TOTAL` for the whole inference, and use
+`-DNPU_TRACE` with `tools/board/npu_trace.py` for single ops.
+
+### Clock
 
 * **Clock:** allowed in 5 MHz steps via `PLATFORM_CLOCK_HZ` in
   `Platform/sw/app/platform_config.h`. Slack must stay ≥ 0. The current
