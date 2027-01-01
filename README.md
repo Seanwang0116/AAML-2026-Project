@@ -1,152 +1,142 @@
-# BERT-Medium NPU on an Arty A7-100T
+# BERT-Medium on a small FPGA
 
-An int8 NPU for a RISC-V SoC on a small FPGA, with the TensorFlow Lite Micro
-kernels, driver and graph rewrites that feed it. It runs BERT-Medium
-(8 encoder layers, 125 tokens) in about **54 ms per inference**, with outputs
-byte-identical to the reference on all 5 course test inputs.
+An int8 neural network accelerator for a RISC-V system on an Arty A7-100T,
+together with the TensorFlow Lite Micro kernels, driver and model compiler
+passes that use it.
 
-Team project for AAML 2026 (NYCU). See [My contribution](#my-contribution) for
-the parts I built.
+It runs BERT-Medium (8 layers, 125 tokens) in about **54 ms per inference** at
+105 MHz, and its outputs are **bit-identical** to the reference software.
 
-## Results
+*Team project for AAML 2026 at NYCU. My own part is described
+[below](#my-contribution).*
+
+## At a glance
 
 | | |
 |---|---|
-| Latency, 5 inferences | **272 ms** (28.6 M cycles at 105 MHz) |
-| Course baseline (stock software on the CPU, 65 MHz) | about 4,049 s |
-| Correctness | 5 / 5 golden tests pass on the board |
-| Timing | 105 MHz, WNS +0.136 ns, built from a fresh clone |
-| FPGA resources | 51.7 K LUT (81.5%), 133 / 135 BRAM, 240 / 240 DSP |
+| Latency | 272 ms for 5 inferences. First accelerated version: 3,611 ms |
+| Accuracy | No loss: the integer results are the same as TFLM's |
+| NPU utilization | Busy for 99.6% of the inference |
+| FPGA | 240 / 240 DSPs, 133 / 135 block RAMs, 51.7 K LUTs (81.5%) |
+| Timing | 105 MHz with +0.136 ns slack, from a fresh clone |
 
-The baseline is unaccelerated software, so the ratio to it (about 14,900x)
-says more about the starting point than about the hardware. The steps between
-accelerated versions are the more useful comparison:
+The course's unaccelerated software baseline takes about 4,049 s, which makes
+the full speedup about 14,900x. The steps between accelerated versions say more
+about the engineering:
 
-| Version | 5 inferences | Clock | Main changes |
-|---|---|---|---|
-| Round 29 | 674 ms | 95 MHz | GEMM, element-wise and softmax engines; two channels per DSP |
-| Round 49 | 499 ms | 95 MHz | Fused LayerNorm, data kept on chip between ops |
-| Round 63 | 437 ms | 105 MHz | CPU timing fixes, CPU / NPU overlap |
-| Round 66 | **272 ms** | 105 MHz | Streaming LayerNorm engine, sparse FFN, skipped attention heads |
+| Version | 5 inferences | What made the difference |
+|---|---|---|
+| First NPU | 3,611 ms | Matrix, element-wise and softmax engines |
+| Round 29 | 674 ms | Two channels per DSP, hardware coherence, fused operations |
+| Round 49 | 499 ms | LayerNorm steps merged, results kept on chip |
+| Round 63 | 437 ms | 95 to 105 MHz, CPU and NPU work at the same time |
+| Round 66 | **272 ms** | New LayerNorm engine, work skipped without changing results |
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-  CPU["RISC-V CPU (rv32im)<br/>TFLM kernels + driver"] -- "custom instructions" --> TOP["NPU control"]
-  TOP --> GEMM["GEMM<br/>25 x 8 DSP array"]
-  TOP --> LN["LayerNorm<br/>4 elements / cycle"]
-  TOP --> ROW["Softmax / row sums"]
-  GEMM <--> XB[("On-chip X banks")]
-  LN <--> XB
-  GEMM <--> AXI["AXI reader / writer"]
-  LN <--> AXI
-  ROW <--> AXI
-  AXI <--> DDR[("DDR3")]
-  AXI -- "invalidate lines" --> DC["CPU D-cache"]
+  CPU["RISC-V CPU<br/>TFLM + driver"] -- "custom instructions" --> NPU
+  subgraph NPU["NPU"]
+    GEMM["GEMM<br/>400 MAC / cycle"] <--> XB[("Input banks<br/>on chip")]
+    LN["LayerNorm<br/>4 elements / cycle"] <--> XB
+    SM["Softmax"]
+  end
+  NPU <-- "AXI, 32 bit" --> DDR[("DDR3")]
+  NPU -- "invalidate lines" --> DC["CPU D-cache"]
 ```
 
-- **GEMM** handles fully connected layers and attention products. For fully
-  connected layers each DSP computes two output channels, 400 MACs per cycle.
-- **LayerNorm** runs a whole int8 LayerNorm and its residual ADD in one pass.
-- **X banks** pass results between engines without a trip through DDR.
-- **Coherence** is in hardware: the NPU invalidates the D-cache lines it writes.
+Two limits shaped the design: every DSP is in use, and DDR delivers at most
+4 bytes per cycle. Progress therefore came from three directions:
+
+- **More from each DSP.** One DSP computes two output channels, and a counter
+  corrects the overflow between them exactly.
+- **Less memory traffic.** Engines pass results to each other on chip.
+- **Less work.** Columns and attention heads that cannot affect the result are
+  skipped.
 
 ## My contribution
 
-I worked on rounds 30-49 (674 to 499 ms) and 64-66 (437 to 272 ms).
+I worked on rounds 30–49 (674 to 499 ms) and 64–66 (437 to 272 ms).
 
-**Streaming LayerNorm engine** ([`npu_ln.v`](Platform/hw/srcs/npu_ln.v)).
-TFLite expresses each LayerNorm as ten int8 ops. The earlier fused version
-needed four launches of a general element-wise engine. This engine works on
-three rows at once in three pipeline stages and needs one launch. Every
-intermediate int8 rounding is preserved: the cheaper fixed-point form of each
-step is checked against TFLM's arithmetic for every possible input pair before
-it is used.
+**A streaming LayerNorm engine** ([`npu_ln.v`](Platform/hw/srcs/npu_ln.v)). I
+first merged LayerNorm's ten operations step by step in the existing engine,
+until a measurement showed that the engine itself had become the limit. The
+replacement processes three rows at once in a single pass and uses only 20 DSPs.
+Its cheaper arithmetic is checked against TFLM for every possible input pair, so
+it stays exact.
 
-**Skipping work without changing the result.**
-- *Sparse FFN* ([`npu_sparse.v`](Platform/hw/srcs/npu_sparse.v)): the hardware
-  records which activation columns are entirely at the zero point, and the
-  next layer skips them and their weights. Each skipped term is `0 * w`. One
-  such layer drops from 328 K cycles to 34-112 K in the profiled sample.
-- *Reference rows*: computes `(x - ref) * W` with a precomputed correction in
-  the bias, so columns equal to `ref` can be skipped. This holds for any `ref`.
-- *Uniform attention heads*: when the range of a head's scores shows that its
-  softmax is constant, the head reduces to one column sum of V.
+**Skipping work, exactly** ([`npu_sparse.v`](Platform/hw/srcs/npu_sparse.v)).
+The hardware detects input columns that contribute nothing and skips them
+together with their weights. The second feed-forward layer went from 337 K to
+61 K cycles on average. Attention heads with a constant softmax are detected at
+run time and reduced to one sum.
 
-**Keeping data on chip.** LayerNorm and FFN outputs go straight into the
-GEMM's input buffers. Outputs that only the NPU reads are not written to DDR.
+**Data kept on chip.** LayerNorm and feed-forward results go straight into the
+next operation's input buffer. This needed block RAM that was not free, so I
+first resized buffers the model never filled.
 
-**Offline graph rewrites** ([`tools/model_rewrite/`](tools/model_rewrite/)).
-I added passes to the team's rewrite tool, which reduces the model from 358 to
-65 ops.
+**Model rewriting and timing.** I added passes to the team's
+[graph rewrite tool](tools/model_rewrite/), which reduces the model from 358 to
+65 operations. I also rewrote the D-cache control logic for timing and checked
+it against the original for 100 million random cycles.
 
-### Teammates
+**Teammates.** *oscar920101* built the first NPU, including the two-channel DSP
+scheme, hardware coherence and the rewrite tool, and raised the clock to
+100 MHz. *Paul0413* brought the system to 105 MHz and made the CPU and the NPU
+work in parallel.
 
-- **oscar920101**: the first NPU (GEMM with two channels per DSP, element-wise
-  and softmax engines), hardware coherence, the rewrite tool, and the first
-  clock increases.
-- **Paul0413**: rounds 50-63, including the CPU timing work for 105 MHz and
-  CPU / NPU overlap.
+## One bug worth telling
 
-## Two problems worth reading about
+The new LayerNorm engine passed every RTL test, and every output on the FPGA was
+wrong. Simulating the synthesized netlist next to the RTL showed that one table
+behaved differently. It shared a RAM port between reads and writes through a
+multiplexer, and synthesis had dropped that multiplexer. Giving the table
+separate read and write ports fixed it.
 
-**Simulation passed, the board was wrong.** The first LayerNorm engine passed
-every RTL test and gave wrong outputs on the FPGA. Running the synthesized
-netlist in lock step with the RTL exposed the cause: a true dual-port RAM
-shared one port between reads and writes through an address mux, and Vivado
-2024.1 dropped the mux, so writes went to the read address. The table now has
-separate read and write ports.
-
-**110 MHz did not close.** It first failed by 0.476 ns. After more timing
-work it still failed by 0.111 ns, on four paths in the CPU rather than the NPU.
-Builds vary by about ±0.3 ns, so the design stays at 105 MHz.
+More of these, and the ideas that failed, are in the
+[optimization story](docs/OPTIMIZATION.md).
 
 ## Verification
 
-| Level | Check |
-|---|---|
-| RTL | 271 cases in Verilator and xsim, with and without random AXI stalls |
-| Model | Rewritten and original models compared on random inputs, byte for byte |
-| Board | 5 golden tests, repeated runs, and a CPU stress test |
-| Timing | Rebuilt from a fresh clone, because builds in the working tree differ |
+- **Hardware:** 271 test cases in two simulators, with random memory stalls
+- **Model:** original and rewritten model compared byte for byte on random inputs
+- **Board:** golden tests, repeated runs and a CPU stress test
+- **Timing:** accepted only from a fresh clone
 
 ## Limitations
 
-- Latency depends on the input, because skipping does: 5.35-6.21 M cycles
-  across the five samples.
-- The neuron order, head order and reference rows were chosen using those same
-  samples. They affect speed only, not results, so other inputs may run slower.
-- The design is sized for this model (up to 125 tokens, 2048 FFN neurons) and
-  uses every DSP on the device.
+- Part of the speed is specific to this model. Its quantization makes attention
+  uniform in 6 of 8 layers, and the software uses that. A model without this
+  property would run slower.
+- Latency depends on the input: 5.35 to 6.21 M cycles over the five samples. The
+  order of neurons and heads was tuned on those samples. This affects speed,
+  never results.
+- The buffers are sized for this model: up to 125 tokens and 2048 feed-forward
+  neurons.
 
 ## Build and run
 
-Needs Vivado 2024.1, a RISC-V toolchain and an Arty A7-100T.
+Requires Vivado 2024.1, a RISC-V toolchain and an Arty A7-100T.
 
 ```sh
 cd Platform
-make prog   # build the bitstream and program the board
-make run    # build and upload the software, then choose "t" in the menu
+make prog    # build the bitstream and program the board
+make run     # build and upload the software, then press "t"
 ```
 
-Without a board, after `make sw_build` in `Platform/`:
+[Section 9 of the design document](docs/NPU_DESIGN.md#9-build-and-test) covers
+the setup, tests that need no board, and troubleshooting.
 
-```sh
-tools/hw_sim/vl/run.sh                  # RTL tests (Verilator)
-tools/host_sim/compare_models.sh 100    # original vs rewritten model
-```
+## Documentation
 
-## Repository guide
-
-| Path | Contents |
+| Document | Read it for |
 |---|---|
-| [`Platform/hw/srcs/`](Platform/hw/srcs/) | NPU (`NPU.v`, `npu_*.v`) and CPU RTL |
-| [`Platform/sw/project/`](Platform/sw/project/) | NPU driver and custom kernels |
-| [`tools/`](tools/) | RTL and host simulation, model rewriting, board tests |
-| [`docs/NPU_DESIGN.md`](docs/NPU_DESIGN.md) | Full design description |
-| [`docs/NOTES.md`](docs/NOTES.md) | Log of every optimization round, including failures |
-| [`docs/COURSE_README.md`](docs/COURSE_README.md) | Original course submission notes, including every CPU change |
+| [Optimization story](docs/OPTIMIZATION.md) | Decisions, debugging and failed ideas |
+| [NPU design](docs/NPU_DESIGN.md) | How the hardware and software work |
+| [CPU changes](docs/CPU_CHANGES.md) | What changed in the processor to reach 105 MHz |
+| [Model rewrite](tools/model_rewrite/README.md) | The 14 graph passes |
+| [Experiment log](docs/NOTES.md) | Raw notes of all 67 rounds |
 
-The SoC platform and CPU come from the course template. `tflite-micro/` is
+The SoC and CPU are based on the course template. `tflite-micro/` is
 third-party code from the TensorFlow project.

@@ -2,8 +2,11 @@
 
 Each round lists: what was tried, the latency (5 samples, total cycles), clock,
 WNS, result, and why it was kept or dropped. Baseline log from the course:
-263.17 G cycles for 5 samples at 65 MHz. "README" in this log means the
-course submission notes, now [`COURSE_README.md`](COURSE_README.md).
+263.17 G cycles for 5 samples at 65 MHz.
+
+This is the raw log; [`OPTIMIZATION.md`](OPTIMIZATION.md) is the readable version.
+"README" below means the course submission notes of the time. Their list of CPU
+changes is now [`CPU_CHANGES.md`](CPU_CHANGES.md).
 
 | # | Date | Branch | Change | 5-sample cycles | Clock | WNS | Result |
 |---|---|---|---|---|---|---|---|
