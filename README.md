@@ -1,4 +1,4 @@
-# Final Project: BERT-Medium Accelerator
+# BERT-Medium Accelerator
 
 A RISC-V system with its own neural network accelerator (NPU), running int8
 BERT-Medium on an Arty A7-100T. One inference takes about **54 ms** at 105 MHz,
