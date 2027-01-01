@@ -4,7 +4,7 @@ A RISC-V system with its own neural network accelerator (NPU), running int8
 BERT-Medium on an Arty A7-100T. One inference takes about **54 ms** at 105 MHz,
 and every output is **bit-identical** to the reference software.
 
-> ### 👤 [My contribution →](docs/MY_CONTRIBUTION.md)
+> ### [My contribution](docs/MY_CONTRIBUTION.md)
 > This was a team project for AAML 2026 at NYCU. I (Sean) built the LayerNorm
 > engine, the logic that skips unneeded work, and the on-chip data path. In my
 > two working periods, latency went from 674 to 499 ms and from 437 to
