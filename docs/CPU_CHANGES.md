@@ -9,7 +9,7 @@ is stated. The bus interfaces, the memory map, the timing constraints, the
 performance counters and `build_SoC.tcl` were not modified.
 
 Most of this work is by oscar920101 (up to 100 MHz) and Paul0413 (105 MHz).
-Items marked **(S)** are mine.
+Items marked **(S)** are mine; see [my contribution](MY_CONTRIBUTION.md).
 
 All files are in
 [`Platform/hw/srcs/sources_1/imports/`](../Platform/hw/srcs/sources_1/imports/).
